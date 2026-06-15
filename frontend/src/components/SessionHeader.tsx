@@ -159,14 +159,22 @@ function LoginPage() {
   const [err,setErr]=useState(""); const [loading,setLoading]=useState(false);
   async function submit() {
     setErr(""); setLoading(true);
-    try { const r=await api("POST","/auth/login",{email,password:pw}); store.setUser(r.user,r.access_token); store.setPage("dashboard"); }
+    try {
+      const r=await api("POST","/auth/login",{email,password:pw});
+      store.setUser(r.user,r.access_token);
+      store.setPage("dashboard");
+    }
     catch(e:any){ setErr(e.message); } finally { setLoading(false); }
   }
   return (
     <div style={{ minHeight:"100vh", background:"linear-gradient(135deg,#f8f6f0,#ede8e0)",
                   display:"flex", alignItems:"center", justifyContent:"center" }}>
       <div style={{ background:"#fff", borderRadius:20, padding:"2.5rem", width:400,
-                    boxShadow:"0 8px 48px rgba(0,0,0,0.08)" }}>
+                    boxShadow:"0 8px 48px rgba(0,0,0,0.08)", position:"relative" }}>
+        <button onClick={()=>store.setPage("landing")}
+          style={{ position:"absolute",top:"1rem",left:"1rem",background:"none",border:"none",
+                   color:C.text3,cursor:"pointer",fontSize:"0.85rem",display:"flex",
+                   alignItems:"center",gap:"0.3rem" }}>← Back</button>
         <div style={{ textAlign:"center", marginBottom:"1.75rem" }}>
           <div style={{ width:50,height:50,borderRadius:14,background:C.amber,
                         display:"flex",alignItems:"center",justifyContent:"center",
@@ -227,7 +235,11 @@ function SignupPage() {
     <div style={{ minHeight:"100vh", background:"linear-gradient(135deg,#f8f6f0,#ede8e0)",
                   display:"flex", alignItems:"center", justifyContent:"center" }}>
       <div style={{ background:"#fff", borderRadius:20, padding:"2.5rem", width:440,
-                    boxShadow:"0 8px 48px rgba(0,0,0,0.08)" }}>
+                    boxShadow:"0 8px 48px rgba(0,0,0,0.08)", position:"relative" }}>
+        <button onClick={()=>store.setPage("landing")}
+          style={{ position:"absolute",top:"1rem",left:"1rem",background:"none",border:"none",
+                   color:C.text3,cursor:"pointer",fontSize:"0.85rem",display:"flex",
+                   alignItems:"center",gap:"0.3rem" }}>← Back</button>
         {/* steps */}
         <div style={{ display:"flex", alignItems:"center", marginBottom:"1.75rem" }}>
           {steps.map((s,i)=>(
@@ -296,7 +308,12 @@ function OTPPage() {
     const otp=digits.join("");
     if(otp.length!==6){setErr("Enter all 6 digits");return;}
     setErr("");setLoading(true);
-    try{ const r=await api("POST","/auth/verify-otp",{email:store.pendingEmail,otp}); store.setUser(r.user,r.access_token); store.setPage("enroll"); }
+    try{
+      const r=await api("POST","/auth/verify-otp",{email:store.pendingEmail,otp});
+      store.setUser(r.user,r.access_token);
+      // Go to enroll if voice not yet registered, else dashboard
+      store.setPage(r.voice_enrolled ? "dashboard" : "enroll");
+    }
     catch(e:any){setErr(e.message);}
     finally{setLoading(false);}
   }
@@ -337,72 +354,109 @@ function OTPPage() {
   );
 }
 
-/* ── VOICE CALIBRATION — Features 1 + 5 ── */
+/* ── VOICE CALIBRATION — 3 rounds, all chunks accumulated ── */
 function VoiceCalibration() {
   const store = useAppStore();
-  const [role,setRole]=useState(store.user?.role||"developer");
-  const [phase,setPhase]=useState<"idle"|"recording"|"done">("idle");
-  const [clarity,setClarity]=useState(0);
-  const [bars,setBars]=useState<number[]>(new Array(9).fill(3));
-  const [voiceId,setVoiceId]=useState("");
-  const [loading,setLoading]=useState(false);
-  const [uploadName,setUploadName]=useState("");
-  const [mode,setMode]=useState<"mic"|"upload">("mic"); // Feature 5
-  const mrRef=useRef<MediaRecorder|null>(null);
-  const chunksRef=useRef<Blob[]>([]);
-  const animRef=useRef<number>(0);
-  const fileRef=useRef<HTMLInputElement>(null);
-  const [uploadedFile,setUploadedFile]=useState<File|null>(null);
+  const [phase,   setPhase]   = useState<"idle"|"recording"|"done">("idle");
+  const [round,   setRound]   = useState(1);
+  const [clarity, setClarity] = useState(0);
+  const [bars,    setBars]    = useState<number[]>(new Array(9).fill(3));
+  const [voiceId, setVoiceId] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [err,     setErr]     = useState("");
+  const mrRef       = useRef<MediaRecorder|null>(null);
+  const allChunks   = useRef<Blob[]>([]);   // accumulates ALL rounds — never cleared between rounds
+  const animRef     = useRef<number>(0);
+  const streamRef   = useRef<MediaStream|null>(null);
 
-  async function startRec(){
-    chunksRef.current=[];
-    const stream=await navigator.mediaDevices.getUserMedia({audio:true});
-    const ctx=new AudioContext();
-    const src=ctx.createMediaStreamSource(stream);
-    const an=ctx.createAnalyser(); an.fftSize=128; src.connect(an);
-    const tick=()=>{
-      const d=new Uint8Array(an.frequencyBinCount); an.getByteFrequencyData(d);
+  async function startRec() {
+    setErr("");
+    // Stop previous stream if any
+    streamRef.current?.getTracks().forEach(t=>t.stop());
+    const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+    streamRef.current = stream;
+    const ctx = new AudioContext();
+    const src = ctx.createMediaStreamSource(stream);
+    const an  = ctx.createAnalyser(); an.fftSize=128; src.connect(an);
+    const tick = () => {
+      const d = new Uint8Array(an.frequencyBinCount); an.getByteFrequencyData(d);
       setBars(Array.from(d.slice(0,9)).map(v=>3+Math.floor(v/255*22)));
-      setClarity(c=>Math.min(92,c+1));
-      animRef.current=requestAnimationFrame(tick);
+      setClarity(c=>Math.min(97,c+2));
+      animRef.current = requestAnimationFrame(tick);
     }; tick();
-    const mr=new MediaRecorder(stream); mrRef.current=mr;
-    mr.ondataavailable=e=>chunksRef.current.push(e.data); mr.start();
+    const mr = new MediaRecorder(stream, {mimeType:"audio/webm"});
+    mrRef.current = mr;
+    // IMPORTANT: append to allChunks — don't reset between rounds
+    mr.ondataavailable = e => { if(e.data.size>0) allChunks.current.push(e.data); };
+    mr.start(500);   // collect chunks every 500ms for reliability
     setPhase("recording");
   }
 
-  function stopRec(){
+  function stopRec() {
     cancelAnimationFrame(animRef.current);
-    mrRef.current?.stop(); setPhase("done");
+    return new Promise<void>(resolve => {
+      const mr = mrRef.current;
+      if (mr && mr.state !== "inactive") {
+        mr.onstop = () => { resolve(); };
+        mr.stop();
+      } else {
+        resolve();
+      }
+    });
   }
 
-  async function submit(){
-    if(phase==="idle"&&!uploadedFile){ store.setPage("dashboard"); return; }
-    setLoading(true);
-    try{
-      const token=localStorage.getItem("pilot_token")!;
-      // start enrollment
-      const enroll=await api("POST","/enrollment/start",{name:store.user?.name||"User",role});
-      // build audio blob
-      let blob:Blob;
-      if(mode==="upload"&&uploadedFile){ blob=uploadedFile; }
-      else { blob=new Blob(chunksRef.current,{type:"audio/webm"}); }
-      // submit audio
-      const fd=new FormData();
-      fd.append("speaker_id",String(enroll.speaker_id));
-      fd.append("audio",blob,"enrollment.webm");
-      const res=await fetch("/api/v1/enrollment/audio",{
-        method:"POST",headers:{Authorization:`Bearer ${token}`},body:fd
+  async function handleStop() {
+    await stopRec();
+    streamRef.current?.getTracks().forEach(t=>t.stop());
+    setPhase("done");
+  }
+
+  async function nextRound() {
+    await stopRec();   // ensure recording is fully stopped and chunks flushed
+    streamRef.current?.getTracks().forEach(t=>t.stop());
+    if (round < 3) {
+      setRound(r=>r+1);
+      setPhase("idle");
+      setClarity(0);
+      setBars(new Array(9).fill(3));
+      // DO NOT clear allChunks — we accumulate all 3 rounds
+    } else {
+      setPhase("done");
+      await submit();
+    }
+  }
+
+  async function submit() {
+    if (allChunks.current.length === 0) {
+      setErr("No audio recorded. Please record at least one round.");
+      return;
+    }
+    setLoading(true); setErr("");
+    try {
+      const token = localStorage.getItem("pilot_token")!;
+      const role  = store.user?.role || "developer";
+      const enroll = await api("POST","/enrollment/start",{name:store.user?.name||"User",role});
+      // Combine ALL chunks from all 3 rounds into one blob
+      const blob = new Blob(allChunks.current, {type:"audio/webm"});
+      if (blob.size < 1000) { setErr("Recording too short. Please try again."); return; }
+      const fd = new FormData();
+      fd.append("speaker_id", String(enroll.speaker_id));
+      fd.append("audio", blob, "enrollment.webm");
+      const res = await fetch("/api/v1/enrollment/audio",{
+        method:"POST", headers:{Authorization:`Bearer ${token}`}, body:fd
       }).then(r=>r.json());
-      setVoiceId(res.voice_id||`#${enroll.speaker_id.toString(16).padStart(6,"0").toUpperCase()}`);
-      setTimeout(()=>store.setPage("dashboard"),1500);
-    }catch(e:any){console.error("Enrollment error:",e);}
-    finally{setLoading(false);}
+      setVoiceId(res.voice_id || `#${String(enroll.speaker_id).padStart(6,"0")}`);
+      setTimeout(()=>store.setPage("dashboard"), 1500);
+    } catch(e:any) {
+      setErr(e.message||"Enrollment failed. Please try again.");
+    } finally {
+      setLoading(false);
+    }
   }
 
   const phaseDots=[
     {l:"Reading\nStarted", done:phase!=="idle"},
-    {l:"Voice\nCaptured",  done:phase==="done"||(mode==="upload"&&!!uploadedFile)},
+    {l:"Voice\nCaptured",  done:phase==="done"},
     {l:"Embedding\nGenerated", done:!!voiceId},
   ];
 
@@ -418,108 +472,94 @@ function VoiceCalibration() {
 
       <div style={{ background:"#fff",borderRadius:20,padding:"2rem",width:"100%",maxWidth:600,
                     boxShadow:"0 4px 24px rgba(0,0,0,0.06)" }}>
-        {/* role + input mode toggle */}
+        {/* Role badge — read-only, fixed at signup */}
         <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",
                       paddingBottom:"1rem",borderBottom:`1px solid ${C.border}`,marginBottom:"1rem" }}>
           <div>
-            <div style={{ fontWeight:600,fontSize:"0.88rem" }}>Assign Voice Profile Role</div>
-            <div style={{ fontSize:"0.75rem",color:C.text3 }}>Dictates permission levels for voice commands.</div>
+            <div style={{ fontWeight:600,fontSize:"0.88rem" }}>Voice Profile Role</div>
+            <div style={{ fontSize:"0.75rem",color:C.text3 }}>Fixed to your account role — assigned at signup.</div>
           </div>
-          <select value={role} onChange={e=>setRole(e.target.value)}
-            style={{ padding:"0.45rem 0.9rem",borderRadius:8,border:`1.5px solid ${C.border}`,
-                     fontSize:"0.85rem",background:"#fff",fontWeight:500 }}>
-            <option value="manager">Manager</option><option value="developer">Developer</option>
-            <option value="csr">CSR</option><option value="admin">Admin</option><option value="operator">Operator</option>
-          </select>
+          <div style={{ padding:"0.4rem 1rem",borderRadius:20,background:C.amberBg,
+                       border:`1.5px solid ${C.amber}`,fontSize:"0.82rem",
+                       fontWeight:700,color:C.amberDark }}>
+            {(store.user?.role||"developer").toUpperCase()}
+          </div>
         </div>
 
-        {/* Feature 5: mic / upload toggle */}
-        <div style={{ display:"flex",gap:"0.5rem",marginBottom:"1rem" }}>
-          {(["mic","upload"] as const).map(m=>(
-            <button key={m} onClick={()=>setMode(m)}
-              style={{ flex:1, padding:"0.5rem", borderRadius:8,
-                       background:mode===m?C.amberBg:"#F9F8F6",
-                       border:`1.5px solid ${mode===m?C.amber:C.border}`,
-                       color:mode===m?C.amberDark:C.text2,
-                       fontWeight:mode===m?600:400, fontSize:"0.82rem", cursor:"pointer" }}>
-              {m==="mic"?"🎤 Record Mic":"📁 Upload File"}
-            </button>
+        {/* Round progress */}
+        <div style={{ display:"flex",alignItems:"center",gap:"0.4rem",marginBottom:"0.9rem" }}>
+          {[1,2,3].map(r=>(
+            <div key={r} style={{ flex:1,height:5,borderRadius:3,transition:"background 0.3s",
+                                  background:round>r?C.green:round===r?C.amber:C.border }}/>
           ))}
+          <span style={{ fontSize:"0.72rem",color:C.text3,whiteSpace:"nowrap" }}>Round {round}/3</span>
         </div>
 
-        {mode==="mic" ? <>
-          {/* calibration text */}
-          <div style={{ marginBottom:"1.25rem" }}>
-            <div style={{ display:"inline-block",padding:"0.2rem 0.65rem",borderRadius:20,
-                          background:C.amber,color:"#fff",fontSize:"0.65rem",
-                          fontWeight:700,letterSpacing:"0.08em",marginBottom:"0.65rem" }}>
-              CALIBRATION TEXT
-            </div>
-            <div style={{ background:"#F9F8F6",border:`1.5px solid ${C.border}`,borderRadius:12,
-                          padding:"1.25rem",fontSize:"1rem",fontWeight:500,lineHeight:1.7,
-                          textAlign:"center",color:C.text1 }}>
-              "I am securely enrolling my voice into the PILOT system. This unique vocal signature
-              will be used to verify my identity and authorize commands. I confirm that I am the authorized user."
-            </div>
+        {/* Two calibration phrases — flaw 5 */}
+        <div style={{ marginBottom:"1.1rem" }}>
+          <div style={{ display:"inline-block",padding:"0.2rem 0.65rem",borderRadius:20,
+                        background:C.amber,color:"#fff",fontSize:"0.65rem",
+                        fontWeight:700,letterSpacing:"0.08em",marginBottom:"0.55rem" }}>
+            CALIBRATION TEXT — ROUND {round}
           </div>
+          {/* Phrase 1 */}
+          <div style={{ background:"#F9F8F6",border:`1.5px solid ${C.border}`,borderRadius:10,
+                        padding:"0.9rem 1rem",fontSize:"0.95rem",fontWeight:500,lineHeight:1.65,
+                        color:C.text1,marginBottom:"0.5rem" }}>
+            "I am securely enrolling my voice into the PILOT system.
+            This unique vocal signature will verify my identity."
+          </div>
+          {/* Phrase 2 */}
+          <div style={{ background:"#F9F8F6",border:`1.5px solid ${C.border}`,borderRadius:10,
+                        padding:"0.9rem 1rem",fontSize:"0.95rem",fontWeight:500,lineHeight:1.65,
+                        color:C.text1 }}>
+            "I authorize PILOT to act on my commands and confirm
+            that I am the registered user of this system."
+          </div>
+        </div>
 
-          {/* mic button + bars */}
-          <div style={{ display:"flex",flexDirection:"column",alignItems:"center",gap:"0.65rem" }}>
-            <button onClick={phase==="recording"?stopRec:startRec}
-              style={{ width:60,height:60,borderRadius:"50%",background:C.amberDark,border:"none",
-                       fontSize:"1.4rem",color:"#fff",cursor:"pointer",
-                       boxShadow:phase==="recording"?`0 0 0 8px rgba(124,94,0,0.15)`:"none",
-                       transition:"box-shadow 0.3s" }}>
-              {phase==="recording"?"⏹":"🎤"}
-            </button>
-            <div style={{ display:"flex",alignItems:"flex-end",gap:"3px",height:26 }}>
-              {bars.map((h,i)=>(
-                <div key={i} style={{ width:4,borderRadius:2,background:C.amberDark,
-                                      height:phase==="recording"?h:3,transition:"height 0.1s" }}/>
-              ))}
-            </div>
-            <div style={{ fontSize:"0.78rem",color:C.text3 }}>
-              {phase==="idle"?"Tap mic to start recording":
-               phase==="recording"?"Recording… read the passage above":
-               "Recording complete ✓"}
-            </div>
-
-            {phase!=="idle"&&(
-              <div style={{ width:"100%",marginTop:"0.25rem" }}>
-                <div style={{ display:"flex",justifyContent:"space-between",
-                              fontSize:"0.7rem",fontWeight:700,letterSpacing:"0.06em",
-                              color:C.text3,marginBottom:"0.25rem" }}>
-                  <span>CLARITY SCORE</span><span style={{ color:C.green }}>{clarity}%</span>
-                </div>
-                <div style={{ height:8,background:C.border,borderRadius:4,overflow:"hidden" }}>
-                  <div style={{ height:"100%",background:C.green,borderRadius:4,
-                                width:`${clarity}%`,transition:"width 0.3s" }}/>
-                </div>
+        {/* Mic button + bars */}
+        <div style={{ display:"flex",flexDirection:"column",alignItems:"center",gap:"0.6rem" }}>
+          <button onClick={phase==="recording"?handleStop:startRec}
+            style={{ width:58,height:58,borderRadius:"50%",
+                     background:phase==="recording"?"#EF4444":C.amberDark,
+                     border:"none",fontSize:"1.3rem",color:"#fff",cursor:"pointer",
+                     boxShadow:phase==="recording"?"0 0 0 8px rgba(239,68,68,0.15)":"none",
+                     transition:"all 0.2s" }}>
+            {phase==="recording"?"⏹":"🎤"}
+          </button>
+          <div style={{ display:"flex",alignItems:"flex-end",gap:"3px",height:24 }}>
+            {bars.map((h,i)=>(
+              <div key={i} style={{ width:4,borderRadius:2,background:C.amberDark,
+                                    height:phase==="recording"?h:3,transition:"height 0.1s" }}/>
+            ))}
+          </div>
+          <div style={{ fontSize:"0.78rem",color:C.text3 }}>
+            {phase==="idle"?`Tap mic to start Round ${round}`:
+             phase==="recording"?"Recording… read both passages above":
+             `Round ${round} captured ✓`}
+          </div>
+          {phase!=="idle"&&(
+            <div style={{ width:"100%",marginTop:"0.2rem" }}>
+              <div style={{ display:"flex",justifyContent:"space-between",
+                            fontSize:"0.7rem",fontWeight:700,color:C.text3,marginBottom:"0.25rem" }}>
+                <span>CLARITY SCORE</span><span style={{ color:C.green }}>{clarity}%</span>
               </div>
-            )}
-          </div>
-        </> : <>
-          {/* Feature 5: File upload UI */}
-          <div style={{ display:"flex",flexDirection:"column",alignItems:"center",gap:"0.75rem",
-                        padding:"1.5rem",background:"#F9F8F6",borderRadius:12,
-                        border:`2px dashed ${uploadedFile?C.green:C.border}` }}
-            onDragOver={e=>e.preventDefault()}
-            onDrop={e=>{ e.preventDefault(); const f=e.dataTransfer.files[0]; if(f){setUploadedFile(f);setUploadName(f.name);} }}>
-            <div style={{ fontSize:"2rem" }}>{uploadedFile?"✅":"📁"}</div>
-            <div style={{ fontSize:"0.88rem",fontWeight:600,color:C.text1 }}>
-              {uploadedFile ? uploadName : "Drop audio file here"}
+              <div style={{ height:8,background:C.border,borderRadius:4,overflow:"hidden" }}>
+                <div style={{ height:"100%",background:C.green,borderRadius:4,
+                              width:`${clarity}%`,transition:"width 0.3s" }}/>
+              </div>
             </div>
-            <div style={{ fontSize:"0.75rem",color:C.text3 }}>Supports WAV, MP3, M4A, WebM (min 3 seconds)</div>
-            <input ref={fileRef} type="file" accept="audio/*" style={{ display:"none" }}
-              onChange={e=>{ const f=e.target.files?.[0]; if(f){setUploadedFile(f);setUploadName(f.name);} }}/>
-            <button onClick={()=>fileRef.current?.click()}
-              style={{ padding:"0.5rem 1.25rem",borderRadius:8,background:"#fff",
-                       border:`1.5px solid ${C.border}`,fontSize:"0.82rem",
-                       cursor:"pointer",fontWeight:500 }}>
-              Browse Files
+          )}
+          {err&&<div style={{color:"#EF4444",fontSize:"0.78rem",marginTop:"0.25rem"}}>{err}</div>}
+          {phase==="done"&&(
+            <button onClick={nextRound}
+              style={{ padding:"0.55rem 1.4rem",borderRadius:10,background:C.amber,
+                       border:"none",color:"#fff",fontWeight:600,fontSize:"0.85rem",cursor:"pointer" }}>
+              {loading?"Saving…":(round<3?`Continue to Round ${round+1} →`:"Complete Enrollment →")}
             </button>
-          </div>
-        </>}
+          )}
+        </div>
 
         {/* phase dots */}
         <div style={{ display:"flex",alignItems:"center",marginTop:"1.25rem" }}>
@@ -557,8 +597,8 @@ function VoiceCalibration() {
         )}
         <button onClick={submit} disabled={loading}
           style={{ padding:"0.6rem 1.5rem",borderRadius:10,border:"none",
-                   background:(phase==="done"||(mode==="upload"&&!!uploadedFile))?C.amberDark:"#E5E2DA",
-                   color:(phase==="done"||(mode==="upload"&&!!uploadedFile))?"#fff":"#AAA",
+                   background:phase==="done"?C.amberDark:"#E5E2DA",
+                   color:phase==="done"?"#fff":"#AAA",
                    fontWeight:600,fontSize:"0.88rem",cursor:"pointer" }}>
           {loading?"Saving…":voiceId?"Done ✓":"Finish"}
         </button>
