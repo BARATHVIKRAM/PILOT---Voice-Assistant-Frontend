@@ -16,7 +16,18 @@ function useThemeColors() {
 }
 
 interface SlideShape { text:string; color:string; size:number; bold:boolean; left?:number; top?:number; width?:number; align?:string; }
-interface Slide { index:number; title:string; notes:string; bg_color?:string; shapes?:SlideShape[]; }
+interface Slide { index:number; title:string; notes:string; bg_color?:string; shapes?:SlideShape[]; image_url?:string; }
+
+// Stable per-tab id for uploads made before a live voice session exists —
+// avoids every such upload colliding into one shared "default" backend slot.
+function getAnonPptSid(): string {
+  let s = sessionStorage.getItem("pilot_ppt_anon_sid");
+  if (!s) {
+    s = `anon-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    sessionStorage.setItem("pilot_ppt_anon_sid", s);
+  }
+  return s;
+}
 
 export function PPTCopilotView({ sessionId, isListening, agentStatus, onToggleMic }:
   { sessionId:string|null; isListening:boolean; agentStatus:string; onToggleMic:()=>void }) {
@@ -74,7 +85,7 @@ export function PPTCopilotView({ sessionId, isListening, agentStatus, onToggleMi
     try {
       const fd = new FormData();
       fd.append("file", file);
-      const sid = sessionId || "default";
+      const sid = sessionId || getAnonPptSid();
       const res = await fetch(`/api/v1/ppt/upload?session_id=${sid}`, {
         method:"POST", headers:{Authorization:`Bearer ${token}`}, body:fd
       }).then(r=>r.json());
@@ -196,64 +207,69 @@ export function PPTCopilotView({ sessionId, isListening, agentStatus, onToggleMi
                 </p>
               </div>
             ) : (
-              /* Slide canvas — faithful to original PPTX layout */
+              /* Slide canvas — shows converted PNG image (exact copy of original) */
               <div style={{ width:"90%", maxWidth:720, aspectRatio:"16/9",
-                            background: slides[current]?.bg_color || "#1a1a2e",
-                            borderRadius:6,
-                            border:"2px solid rgba(255,255,255,0.08)",
+                            background:"#111", borderRadius:6,
                             boxShadow:"0 8px 48px rgba(0,0,0,0.7)",
-                            position:"relative",
-                            overflow:"hidden",
-                            flexShrink:0,
-                            transition:"background 0.25s" }}>
+                            position:"relative", overflow:"hidden", flexShrink:0 }}>
                 {/* Slide counter */}
                 <div style={{ position:"absolute", top:8, right:8, zIndex:10,
                               padding:"0.15rem 0.5rem", borderRadius:4,
-                              background:"rgba(0,0,0,0.45)",
+                              background:"rgba(0,0,0,0.5)",
                               fontSize:"0.58rem", color:"#F5A700", fontWeight:700,
-                              letterSpacing:"0.08em", backdropFilter:"blur(4px)" }}>
+                              letterSpacing:"0.08em" }}>
                   {current+1} / {slides.length}
                 </div>
-                {/* Shapes rendered at their exact PPTX positions */}
-                {slides[current]?.shapes && slides[current].shapes!.length > 0
-                  ? slides[current].shapes!.map((shape, idx) => (
-                      <div key={idx} style={{
-                        position:   "absolute",
-                        left:       `${shape.left ?? 5}%`,
-                        top:        `${shape.top  ?? 10}%`,
-                        width:      `${Math.min(shape.width ?? 90, 96)}%`,
-                        color:      shape.color || "#ffffff",
-                        fontSize:   `${Math.max(shape.size * 0.75, 8)}px`,
-                        fontWeight: shape.bold ? 700 : 400,
-                        textAlign:  (shape.align || "left") as "left"|"right"|"center",
-                        lineHeight: 1.3,
-                        wordBreak:  "break-word",
-                        whiteSpace: "pre-wrap",
-                        overflow:   "hidden",
-                        pointerEvents: "none",
-                      }}>
-                        {shape.text}
-                      </div>
-                    ))
-                  : (
-                    /* Fallback: no shape data — show title + notes centered */
-                    <div style={{ position:"absolute", inset:0, display:"flex",
-                                  flexDirection:"column", alignItems:"center",
-                                  justifyContent:"center", padding:"2rem", gap:"0.6rem" }}>
-                      <h2 style={{ fontSize:"1.6rem", fontWeight:800, color:"#fff",
-                                   textAlign:"center", margin:0, letterSpacing:"-0.02em" }}>
-                        {slideTitle}
-                      </h2>
-                      {slideNotes && (
-                        <p style={{ fontSize:"0.85rem", color:"rgba(255,255,255,0.6)",
-                                    textAlign:"center", lineHeight:1.6,
-                                    maxWidth:480, margin:0 }}>
-                          {slideNotes.substring(0, 200)}
-                        </p>
-                      )}
-                    </div>
-                  )
-                }
+
+                {slides[current]?.image_url ? (
+                  /* ── Faithful image from LibreOffice conversion ── */
+                  <img
+                    key={slides[current].image_url}
+                    src={slides[current].image_url}
+                    alt={slideTitle}
+                    style={{ width:"100%", height:"100%",
+                             objectFit:"contain", display:"block" }}
+                  />
+                ) : (
+                  /* ── Text fallback (LibreOffice not installed) ── */
+                  <div style={{ position:"absolute", inset:0,
+                                background: slides[current]?.bg_color || "#1a1a2e",
+                                display:"flex", flexDirection:"column",
+                                alignItems:"center", justifyContent:"center",
+                                padding:"2rem", gap:"0.5rem" }}>
+                    {slides[current]?.shapes && slides[current].shapes!.length > 0
+                      ? slides[current].shapes!.map((shape, idx) => (
+                          <div key={idx} style={{
+                            position:   "absolute",
+                            left:       `${shape.left ?? 5}%`,
+                            top:        `${shape.top  ?? 10}%`,
+                            width:      `${Math.min(shape.width ?? 90, 96)}%`,
+                            color:      shape.color || "#fff",
+                            fontSize:   `${Math.max(shape.size * 0.75, 8)}px`,
+                            fontWeight: shape.bold ? 700 : 400,
+                            textAlign:  (shape.align || "left") as "left"|"right"|"center",
+                            lineHeight: 1.3, wordBreak:"break-word",
+                            whiteSpace: "pre-wrap", overflow:"hidden",
+                          }}>
+                            {shape.text}
+                          </div>
+                        ))
+                      : (
+                        <>
+                          <h2 style={{ fontSize:"1.5rem", fontWeight:800, color:"#fff",
+                                       textAlign:"center", margin:0 }}>{slideTitle}</h2>
+                          {slideNotes && (
+                            <p style={{ fontSize:"0.8rem", color:"rgba(255,255,255,0.55)",
+                                        textAlign:"center", lineHeight:1.6,
+                                        maxWidth:460, margin:0 }}>
+                              {slideNotes.substring(0, 200)}
+                            </p>
+                          )}
+                        </>
+                      )
+                    }
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -284,22 +300,28 @@ export function PPTCopilotView({ sessionId, isListening, agentStatus, onToggleMi
                       fetch(`/api/v1/ppt/jump`, {
                         method:"POST",
                         headers:{"Content-Type":"application/json", Authorization:`Bearer ${token}`},
-                        body: JSON.stringify({session_id: sessionId||"default", query: `slide ${i+1}`})
+                        body: JSON.stringify({session_id: sessionId||getAnonPptSid(), query: `slide ${i+1}`})
                       }).catch(()=>{});
                     }}
                       style={{ flex:1, minWidth:0, height:52, borderRadius:5,
-                               background: i===current ? C.amberBg : (s.bg_color || "#2A2A2A"),
+                               background: i===current ? C.amberBg : "#2A2A2A",
                                border:`2px solid ${i===current ? C.amber : "#333"}`,
-                               cursor:"pointer", padding:"0.28rem 0.4rem",
-                               transition:"all 0.18s", overflow:"hidden", flexShrink:0 }}>
-                      <div style={{ fontSize:"0.52rem", color:i===current?C.amberDark:"rgba(255,255,255,0.45)",
-                                    fontWeight:700 }}>
-                        {i+1}
-                      </div>
-                      <div style={{ fontSize:"0.58rem", color:i===current?C.amberDark:"rgba(255,255,255,0.65)",
-                                    overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>
-                        {s.title}
-                      </div>
+                               cursor:"pointer", overflow:"hidden", flexShrink:0,
+                               transition:"all 0.18s", position:"relative" }}>
+                      {s.image_url ? (
+                        <img src={s.image_url} alt={s.title}
+                             style={{ width:"100%", height:"100%", objectFit:"cover", display:"block" }}/>
+                      ) : (
+                        <div style={{ padding:"0.28rem 0.4rem" }}>
+                          <div style={{ fontSize:"0.52rem", color:i===current?C.amberDark:"rgba(255,255,255,0.45)", fontWeight:700 }}>
+                            {i+1}
+                          </div>
+                          <div style={{ fontSize:"0.58rem", color:i===current?C.amberDark:"rgba(255,255,255,0.65)",
+                                        overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>
+                            {s.title}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -337,7 +359,7 @@ export function PPTCopilotView({ sessionId, isListening, agentStatus, onToggleMi
                 actions[d]?.();
                 fetch(`/api/v1/ppt/navigate`,{
                   method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},
-                  body:JSON.stringify({session_id:sessionId||"default",direction:d})
+                  body:JSON.stringify({session_id:sessionId||getAnonPptSid(),direction:d})
                 }).catch(()=>{});
               }}
                 style={{ padding:"0.4rem 0.85rem", borderRadius:6,

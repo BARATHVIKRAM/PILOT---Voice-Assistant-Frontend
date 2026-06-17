@@ -1,7 +1,10 @@
 """PPT API — navigate + file upload with slide extraction."""
 from fastapi import APIRouter, UploadFile, File, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
-import os, json
+import os, json, asyncio, subprocess, shutil, glob, logging, time
+
+logger = logging.getLogger("pilot.ppt")
 
 router = APIRouter()
 
@@ -54,9 +57,82 @@ async def jump(cmd: JumpCmd):
     return {"status": "not_found"}
 
 
+def _find_soffice() -> str | None:
+    """Find LibreOffice executable on macOS or Linux."""
+    candidates = [
+        "/Applications/LibreOffice.app/Contents/MacOS/soffice",
+        shutil.which("libreoffice"),
+        shutil.which("soffice"),
+    ]
+    for c in candidates:
+        if c and os.path.exists(c):
+            return c
+    return None
+
+
+def _find_pdftoppm() -> str | None:
+    candidates = [
+        "/opt/homebrew/bin/pdftoppm",
+        shutil.which("pdftoppm"),
+    ]
+    for c in candidates:
+        if c and os.path.exists(c):
+            return c
+    return None
+
+
+def _convert_to_images_sync(pptx_path: str, out_dir: str) -> list[str]:
+    """Convert every slide to a PNG: PPTX → PDF (LibreOffice) → PNGs (pdftoppm)."""
+    soffice = _find_soffice()
+    if not soffice:
+        return []
+    os.makedirs(out_dir, exist_ok=True)
+
+    # Clear stale output from a previous upload into this same slot — otherwise
+    # leftover slide-N.png from a bigger deck lingers on disk after a smaller
+    # deck is uploaded in its place.
+    for stale in glob.glob(os.path.join(out_dir, "slide-*.png")) + glob.glob(os.path.join(out_dir, "*.pdf")):
+        try:
+            os.remove(stale)
+        except OSError:
+            pass
+
+    # Step 1: PPTX → PDF — LibreOffice produces a faithful multi-page PDF
+    r = subprocess.run(
+        [soffice, "--headless", "--convert-to", "pdf", "--outdir", out_dir, pptx_path],
+        capture_output=True, text=True, timeout=120,
+    )
+    basename = os.path.splitext(os.path.basename(pptx_path))[0]
+    pdf_path = os.path.join(out_dir, f"{basename}.pdf")
+    if r.returncode != 0 or not os.path.exists(pdf_path):
+        logger.error(f"LibreOffice PDF conversion failed: {r.stderr[:300]}")
+        return []
+
+    # Step 2: PDF pages → PNGs via pdftoppm (installed via: brew install poppler)
+    pdftoppm = _find_pdftoppm()
+    if not pdftoppm:
+        logger.warning("pdftoppm not found — install poppler: brew install poppler")
+        return []
+
+    prefix = os.path.join(out_dir, "slide")
+    r2 = subprocess.run(
+        [pdftoppm, "-png", "-r", "150", pdf_path, prefix],
+        capture_output=True, text=True, timeout=120,
+    )
+    if r2.returncode != 0:
+        logger.error(f"pdftoppm failed: {r2.stderr[:300]}")
+        return []
+
+    # pdftoppm outputs: slide-1.png, slide-2.png … (or slide-01.png with zero-padding)
+    images = sorted(glob.glob(os.path.join(out_dir, "slide-*.png")),
+                    key=lambda p: int("".join(filter(str.isdigit, os.path.basename(p))) or "0"))
+    logger.info(f"Converted {len(images)} slides to PNG")
+    return images
+
+
 @router.post("/upload")
 async def upload_ppt(session_id: str, file: UploadFile = File(...)):
-    """Accept .pptx, extract slide titles, store for navigation."""
+    """Accept .pptx, convert slides to images (LibreOffice) + extract text metadata."""
     if not file.filename.endswith((".pptx", ".ppt")):
         raise HTTPException(400, "Only .pptx files supported")
     content = await file.read()
@@ -65,9 +141,39 @@ async def upload_ppt(session_id: str, file: UploadFile = File(...)):
     with open(path, "wb") as f:
         f.write(content)
 
+    # Convert to slide images (faithful visual) — run in thread (blocking)
+    img_dir   = f"data/ppt/slides/{session_id}"
+    img_paths = await asyncio.to_thread(_convert_to_images_sync, path, img_dir)
+
+    # Extract text metadata for voice navigation + summarise
     slides = await _extract_slides(path)
+
+    # Attach image URL to each slide if conversion succeeded. The version query
+    # param forces the browser to refetch even when session_id + filename are
+    # identical to a previous upload (e.g. repeated uploads into the same
+    # session, or the "default" slot used before a live session exists) —
+    # without it the <img> src string never changes and the browser keeps
+    # showing the previous deck's already-decoded image.
+    version = int(time.time() * 1000)
+    for i, slide in enumerate(slides):
+        if i < len(img_paths):
+            fname = os.path.basename(img_paths[i])
+            slide["image_url"] = f"/api/v1/ppt/image/{session_id}/{fname}?v={version}"
+
     _slide_store[session_id] = slides
     return {"status": "ok", "slide_count": len(slides), "slides": slides}
+
+
+@router.get("/image/{session_id}/{filename}")
+async def serve_slide_image(session_id: str, filename: str):
+    """Serve a converted slide PNG."""
+    # Basic path-traversal guard
+    if ".." in filename or "/" in filename:
+        raise HTTPException(400, "Invalid filename")
+    path = f"data/ppt/slides/{session_id}/{filename}"
+    if not os.path.exists(path):
+        raise HTTPException(404, "Slide image not found")
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/slides/{session_id}")

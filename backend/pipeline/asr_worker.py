@@ -1,11 +1,41 @@
 """
-ASR Worker — faster-whisper.
-Fix: _persist called with loop reference, not create_task from thread context.
+ASR Worker — faster-whisper with wake word gate.
+Wake words activate a 25-second window; outside the window, all audio is discarded.
 """
 import asyncio, logging, time
 from queues.bus import QueueBus, LabeledTurn, TranscriptSpan
 
 logger = logging.getLogger("pilot.asr")
+
+# ── Wake words ────────────────────────────────────────────────────────────────
+# Sorted longest-first so "hey pilot" matches before "pilot" on the same phrase.
+WAKE_WORDS = [
+    "hey pilot",    "hi pilot",    "ok pilot",    "okay pilot",  "yo pilot",
+    "hey jarvis",   "jarvis",
+    "hey copilot",  "copilot",
+    "pilot activate", "pilot help", "pilot listen",
+    "hey there",
+    "wake up",
+    "pilot",        # broad fallback — last so shorter phrases don't shadow above
+]
+WAKE_WORDS_SORTED = sorted(WAKE_WORDS, key=len, reverse=True)
+
+ACTIVATION_WINDOW = 25.0   # seconds — stay active after last wake word / speech
+
+
+# Per-session activation clock
+_activation: dict[str, float] = {}
+
+
+def _check_wake(text: str) -> tuple[bool, str]:
+    """Return (found, text_after_wake_word). Checks longest match first."""
+    t = text.lower().strip()
+    for w in WAKE_WORDS_SORTED:
+        if w in t:
+            idx = t.find(w) + len(w)
+            remainder = text[idx:].strip(" ,.-!")
+            return True, remainder
+    return False, text
 
 
 class ASRWorker:
@@ -36,9 +66,39 @@ class ASRWorker:
         await session_manager.transition(turn.session_id, SessionState.PROCESSING)
 
         text = await whisper_provider.transcribe(turn.pcm)
-        if not text.strip():
+        text = text.strip()
+        if not text:
             await session_manager.transition(turn.session_id, SessionState.LISTENING)
             return
+
+        # ── Wake word gate ────────────────────────────────────────────────────
+        now       = time.time()
+        in_window = (now - _activation.get(turn.session_id, 0)) < ACTIVATION_WINDOW
+        found, remainder = _check_wake(text)
+
+        if found:
+            _activation[turn.session_id] = now
+            await self.bus.emit_event("wake_word", {
+                "heard": text, "remainder": remainder
+            }, turn.session_id)
+            logger.info(f"[{turn.session_id[:8]}] wake word in '{text}' → cmd='{remainder}'")
+
+            if not remainder:
+                # Pure wake word — greet without routing a tool
+                text = "hey pilot"   # triggers keyword → "Hey! I'm listening — what can I do?"
+            else:
+                text = remainder     # process the command that followed the wake word
+
+        elif not in_window:
+            # Standby: not activated — discard silently
+            logger.info(f"[{turn.session_id[:8]}] standby — ignoring (no wake word heard): '{text}'")
+            await session_manager.transition(turn.session_id, SessionState.LISTENING)
+            return
+
+        else:
+            # Already in active window — extend clock and process normally
+            _activation[turn.session_id] = now
+        # ─────────────────────────────────────────────────────────────────────
 
         span = TranscriptSpan(
             text=text, session_id=turn.session_id,
@@ -48,10 +108,9 @@ class ASRWorker:
 
         get_state(turn.session_id).add_span({
             "speaker": turn.speaker_id, "role": turn.role,
-            "text": text, "confidence": turn.confidence
+            "text": text, "confidence": turn.confidence,
         })
 
-        # Emit to browser
         logger.info(f"[{turn.session_id[:8]}] transcript → '{text[:60]}' speaker={turn.speaker_id}")
         await self.bus.emit_event("transcript", {
             "text":       text,
@@ -61,9 +120,7 @@ class ASRWorker:
             "timestamp":  turn.timestamp,
         }, turn.session_id)
 
-        # Persist — await directly (not create_task) so it runs in this coroutine
         await _persist(span)
-
         await self.bus.transcript_q.put(span)
         await session_manager.transition(turn.session_id, SessionState.LISTENING)
 
@@ -79,6 +136,5 @@ async def _persist(span: TranscriptSpan):
                 confidence=span.confidence, timestamp=span.timestamp,
             ))
             await db.commit()
-            logger.debug(f"Persisted: [{span.speaker_id}] {span.text[:50]}")
     except Exception as e:
         logger.error(f"Persist failed: {e}", exc_info=True)

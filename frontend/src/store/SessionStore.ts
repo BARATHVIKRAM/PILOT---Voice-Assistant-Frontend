@@ -13,7 +13,7 @@ export interface JobItem {
 }
 export interface Speaker { id:number; name:string; role:string; }
 export interface SlideShape { text:string; color:string; size:number; bold:boolean; left?:number; top?:number; width?:number; align?:string; }
-export interface SlideInfo { index:number; title:string; notes:string; bg_color?:string; shapes?:SlideShape[]; }
+export interface SlideInfo { index:number; title:string; notes:string; bg_color?:string; shapes?:SlideShape[]; image_url?:string; }
 
 type Theme = "light" | "dark";
 
@@ -30,6 +30,7 @@ interface AppState {
   speakers:      Speaker[];
   confirmPrompt: {tool:string;speaker:string;message:string}|null;
   pendingEmail:  string;
+  voiceEnrolled: boolean;
   pptSlides:     SlideInfo[];
   pptUploaded:   boolean;
   pptFileName:   string;
@@ -43,10 +44,11 @@ interface AppState {
   addJob:          (j:JobItem)=>void;
   setSpeakers:     (s:Speaker[])=>void;
   setConfirm:      (p:AppState["confirmPrompt"])=>void;
-  setPendingEmail: (e:string)=>void;
-  setPptSlides:    (s:SlideInfo[])=>void;
-  setPptFileName:  (n:string)=>void;
-  logout:          ()=>void;
+  setPendingEmail:  (e:string)=>void;
+  setVoiceEnrolled: (v:boolean)=>void;
+  setPptSlides:     (s:SlideInfo[])=>void;
+  setPptFileName:   (n:string)=>void;
+  logout:           ()=>void;
 }
 
 const savedTheme = (localStorage.getItem("pilot_theme") || "light") as Theme;
@@ -64,6 +66,7 @@ export const useAppStore = create<AppState>((set)=>({
   speakers: [],
   confirmPrompt: null,
   pendingEmail: "",
+  voiceEnrolled: localStorage.getItem("pilot_voice_enrolled") === "true",
   pptSlides: [],
   pptUploaded: false,
   pptFileName: "",
@@ -82,10 +85,13 @@ export const useAppStore = create<AppState>((set)=>({
   setSpeakers: (sp)=>set({speakers:sp}),
   setConfirm:  (p)=>set({confirmPrompt:p}),
   setPendingEmail:(e)=>set({pendingEmail:e}),
+  setVoiceEnrolled:(v)=>{ localStorage.setItem("pilot_voice_enrolled", String(v)); set({voiceEnrolled:v}); },
   setPptSlides:(s)=>set({pptSlides:s, pptUploaded:s.length>0}),
   setPptFileName:(n)=>set({pptFileName:n}),
   logout:()=>{
-    localStorage.removeItem("pilot_token"); localStorage.removeItem("pilot_user");
-    set({user:null,token:null,sessionId:null,page:"landing",transcripts:[],toolCards:[],jobQueue:[]});
+    localStorage.removeItem("pilot_token");
+    localStorage.removeItem("pilot_user");
+    localStorage.removeItem("pilot_voice_enrolled");
+    set({user:null,token:null,sessionId:null,page:"landing",voiceEnrolled:false,transcripts:[],toolCards:[],jobQueue:[]});
   },
 }));

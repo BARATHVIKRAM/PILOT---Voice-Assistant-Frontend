@@ -162,7 +162,8 @@ function LoginPage() {
     try {
       const r=await api("POST","/auth/login",{email,password:pw});
       store.setUser(r.user,r.access_token);
-      store.setPage("dashboard");
+      store.setVoiceEnrolled(r.voice_enrolled ?? false);
+      store.setPage(r.voice_enrolled ? "dashboard" : "enroll");
     }
     catch(e:any){ setErr(e.message); } finally { setLoading(false); }
   }
@@ -446,6 +447,7 @@ function VoiceCalibration() {
         method:"POST", headers:{Authorization:`Bearer ${token}`}, body:fd
       }).then(r=>r.json());
       setVoiceId(res.voice_id || `#${String(enroll.speaker_id).padStart(6,"0")}`);
+      store.setVoiceEnrolled(true);
       setTimeout(()=>store.setPage("dashboard"), 1500);
     } catch(e:any) {
       setErr(e.message||"Enrollment failed. Please try again.");

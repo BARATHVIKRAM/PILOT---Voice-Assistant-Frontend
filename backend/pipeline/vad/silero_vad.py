@@ -15,13 +15,18 @@ MAX_TURN_SECONDS      = 12.0   # Hard cap — flush after 12s regardless
 
 
 class _VADState:
-    __slots__ = ("in_speech", "buffer", "speech_start", "silence_cnt", "speech_cnt")
+    __slots__ = ("in_speech", "buffer", "speech_start", "silence_cnt", "speech_cnt",
+                 "rms_min", "rms_max", "rms_sum", "rms_n")
     def __init__(self):
         self.in_speech:   bool       = False
         self.buffer:      list[bytes] = []
         self.speech_start: float     = 0.0
         self.silence_cnt:  int       = 0
         self.speech_cnt:   int       = 0
+        self.rms_min: float = 1e9
+        self.rms_max: float = 0.0
+        self.rms_sum: float = 0.0
+        self.rms_n:   int   = 0
 
 
 class SileroVADWorker:

@@ -2,12 +2,13 @@
 Enrollment API — mic recording + file upload → embedding → identity
 Features: start, submit audio (mic or file), finalize, list, delete
 """
-from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException
+from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException, Header
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from pydantic import BaseModel
 from db.engine import get_db
 from db.models import VoiceEnrollment
+from core.security import decode_token
 import asyncio, logging
 
 router = APIRouter()
@@ -17,6 +18,18 @@ logger = logging.getLogger("pilot.enrollment")
 class StartReq(BaseModel):
     name: str
     role: str
+
+
+def _current_user_id(authorization: str | None) -> int | None:
+    """Decode the bearer token to find which user is enrolling. Without this,
+    enrollments are orphaned (user_id=None) and login can never see them as enrolled."""
+    if not authorization or not authorization.startswith("Bearer "):
+        return None
+    try:
+        payload = decode_token(authorization.removeprefix("Bearer ").strip())
+        return int(payload["sub"])
+    except Exception:
+        return None
 
 
 @router.get("")
@@ -29,9 +42,23 @@ async def list_speakers(db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/start")
-async def start(req: StartReq, db: AsyncSession = Depends(get_db)):
-    e = VoiceEnrollment(user_id=None, speaker_name=req.name, role=req.role)
-    db.add(e)
+async def start(req: StartReq, db: AsyncSession = Depends(get_db),
+                 authorization: str | None = Header(None)):
+    user_id = _current_user_id(authorization)
+    if user_id is None:
+        raise HTTPException(401, "Login required before voice enrollment")
+
+    # Re-enrolling: reuse this user's prior row instead of creating a duplicate
+    e = (await db.execute(
+        select(VoiceEnrollment).where(VoiceEnrollment.user_id == user_id)
+    )).scalar_one_or_none()
+    if e is None:
+        e = VoiceEnrollment(user_id=user_id, speaker_name=req.name, role=req.role)
+        db.add(e)
+    else:
+        e.speaker_name = req.name
+        e.role = req.role
+        e.status = "pending"
     await db.commit()
     await db.refresh(e)
     return {"speaker_id": e.id, "name": req.name, "role": req.role}

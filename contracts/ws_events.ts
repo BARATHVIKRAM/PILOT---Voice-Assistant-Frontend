@@ -14,6 +14,7 @@ export type WSEventType =
   | "tool_blocked"
   | "route_decision"
   | "session_state"
+  | "wake_word"
   | "ping";
 
 export interface WSEvent<T = unknown> {

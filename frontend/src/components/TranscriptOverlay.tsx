@@ -4,6 +4,7 @@
  * Flaw 14: Session history popup on click
  * Flaw 15: Per-view local transcript state (no cross-page bleed)
  */
+
 import React, { useEffect, useRef, useState } from "react";
 import { useAppStore } from "../store/SessionStore";
 import { PilotWSClient } from "../ws_client";
@@ -99,9 +100,9 @@ function WaveBars({ active, level, count=8, color=C.amber }:
 }
 
 /* ── Live transcript bar ── */
-function LiveTranscriptBar({ transcripts, agentStatus, isListening, level, onToggle }:
+function LiveTranscriptBar({ transcripts, agentStatus, isListening, wakeActive, level, onToggle }:
   { transcripts: any[]; agentStatus: string; isListening: boolean;
-    level: number; onToggle: ()=>void }) {
+    wakeActive: boolean; level: number; onToggle: ()=>void }) {
   const last = transcripts[transcripts.length-1];
   return (
     <div style={{ position:"absolute", bottom:0, left:0, right:0,
@@ -113,9 +114,11 @@ function LiveTranscriptBar({ transcripts, agentStatus, isListening, level, onTog
                   boxShadow:"0 -4px 20px rgba(0,0,0,0.06)" }}>
       <button onClick={onToggle}
         style={{ width:44, height:44, borderRadius:"50%", flexShrink:0,
-                 background: isListening ? C.amber : "#F0EDE8", border:"none",
+                 background: wakeActive ? "#D1FAE5" : isListening ? C.amber : "#F0EDE8",
+                 border: wakeActive ? `2px solid ${C.green}` : "none",
                  fontSize:"1.1rem", cursor:"pointer",
-                 boxShadow: isListening ? `0 0 0 6px rgba(245,167,0,0.2)` : "none",
+                 boxShadow: wakeActive ? `0 0 0 6px rgba(34,197,94,0.2)`
+                           : isListening ? `0 0 0 6px rgba(245,167,0,0.2)` : "none",
                  transition:"all 0.2s" }}>
         🎤
       </button>
@@ -159,14 +162,16 @@ function useSession() {
   const store = useAppStore();
   const [sessionId, setSessionId]     = useState<string|null>(null);
   const [isListening, setIsListening] = useState(false);
+  const [wakeActive, setWakeActive]   = useState(false);
   const [agentStatus, setAgentStatus] = useState("Speak or type a command...");
   const [level, setLevel]             = useState(0);
   const [transcripts, setTranscripts] = useState<any[]>([]);
-  const wsRef    = useRef<PilotWSClient|null>(null);
-  const capRef   = useRef<AudioCapture|null>(null);
-  const audioQ   = useRef<{buf: ArrayBuffer; mime: string}[]>([]);
-  const playing  = useRef(false);
-  const audioCtx = useRef<AudioContext|null>(null);
+  const wsRef       = useRef<PilotWSClient|null>(null);
+  const capRef      = useRef<AudioCapture|null>(null);
+  const audioQ      = useRef<{buf: ArrayBuffer; mime: string}[]>([]);
+  const playing     = useRef(false);
+  const audioCtx    = useRef<AudioContext|null>(null);
+  const wakeTimer   = useRef<number>(0);
 
   React.useEffect(() => {
     const unlock = () => {
@@ -252,7 +257,16 @@ function useSession() {
       setTranscripts([]);
 
       const client = new PilotWSClient(sid, token, {
-        onOpen: () => setAgentStatus("Listening..."),
+        onOpen: () => setAgentStatus("Say 'Hey Pilot' or 'Hey Jarvis' to activate..."),
+        wake_word: (_p: any) => {
+          setWakeActive(true);
+          setAgentStatus("PILOT Active — I'm listening!");
+          clearTimeout(wakeTimer.current);
+          wakeTimer.current = window.setTimeout(() => {
+            setWakeActive(false);
+            setAgentStatus("Say 'Hey Pilot' or 'Hey Jarvis' to activate...");
+          }, 25000);
+        },
         transcript: (p:any) => {
           addT(p);
           const conf = p.confidence || 0;
@@ -323,7 +337,9 @@ function useSession() {
   function stop() {
     capRef.current?.stop(); capRef.current = null;
     wsRef.current?.close();  wsRef.current = null;
+    clearTimeout(wakeTimer.current);
     setIsListening(false);
+    setWakeActive(false);
     setAgentStatus("Session ended");
   }
 
@@ -331,7 +347,7 @@ function useSession() {
     if (isListening) stop(); else start(usecase);
   }
 
-  return { sessionId, isListening, agentStatus, level, toggle, stop, transcripts };
+  return { sessionId, isListening, wakeActive, agentStatus, level, toggle, stop, transcripts };
 }
 
 /* ── Session History Modal (Flaw 14) ── */
@@ -633,7 +649,7 @@ function MainDashboard() {
 
       <LiveTranscriptBar
         transcripts={ts} agentStatus={sess.agentStatus}
-        isListening={sess.isListening} level={sess.level}
+        isListening={sess.isListening} wakeActive={sess.wakeActive} level={sess.level}
         onToggle={() => sess.toggle("general")}
       />
     </div>
@@ -653,7 +669,7 @@ function PPTPageView() {
       />
       <LiveTranscriptBar
         transcripts={sess.transcripts} agentStatus={sess.agentStatus}
-        isListening={sess.isListening} level={sess.level}
+        isListening={sess.isListening} wakeActive={sess.wakeActive} level={sess.level}
         onToggle={() => sess.toggle("ppt")}
       />
     </div>
@@ -735,12 +751,18 @@ function CustomerCareView() {
             <button onClick={()=>sess.toggle("customercare")}
               style={{ display:"flex", alignItems:"center", gap:"0.4rem",
                        padding:"0.35rem 0.8rem", borderRadius:20,
-                       background: sess.isListening ? C.amberBg : "#F0EDE8",
-                       border:`1.5px solid ${sess.isListening ? C.amber : C.border}`,
-                       fontSize:"0.75rem", color:C.amberDark, fontWeight:600, cursor:"pointer" }}>
-              <span style={{ width:7,height:7,borderRadius:"50%",background:C.amber,
-                             display:"inline-block" }}/>
-              {sess.isListening ? "Live Call" : "Start Call"}
+                       background: sess.wakeActive ? "#EEF9EE" : sess.isListening ? C.amberBg : "#F0EDE8",
+                       border:`1.5px solid ${sess.wakeActive ? C.green : sess.isListening ? C.amber : C.border}`,
+                       fontSize:"0.75rem",
+                       color: sess.wakeActive ? C.green : C.amberDark,
+                       fontWeight:600, cursor:"pointer",
+                       boxShadow: sess.wakeActive ? `0 0 0 3px rgba(34,197,94,0.18)` : "none",
+                       transition:"all 0.2s" }}>
+              <span style={{ width:7,height:7,borderRadius:"50%",
+                             background: sess.wakeActive ? C.green : C.amber,
+                             display:"inline-block",
+                             animation: sess.wakeActive ? "pulse 1s ease-in-out infinite" : "none" }}/>
+              {sess.wakeActive ? "PILOT Active" : sess.isListening ? "Standby" : "Start Call"}
             </button>
             <span style={{ fontSize:"0.8rem", color:C.text2, fontFamily:"monospace" }}>{mm}:{ss}</span>
           </div>
@@ -815,13 +837,15 @@ function CustomerCareView() {
                           display:"flex",alignItems:"center",justifyContent:"center",fontSize:"0.9rem" }}>🧑</div>
             <div>
               <div style={{ fontWeight:600, fontSize:"0.85rem" }}>Customer Care Agent</div>
-              <div style={{ fontSize:"0.68rem", color:C.text3 }}>
-                {sess.isListening ? "Speaking..." : "Connected"}
+              <div style={{ fontSize:"0.68rem",
+                            color: sess.wakeActive ? C.green : C.text3,
+                            fontWeight: sess.wakeActive ? 700 : 400 }}>
+                {sess.wakeActive ? "PILOT Active" : sess.isListening ? "Standby — say 'Hey Pilot'" : "Connected"}
               </div>
             </div>
             {sess.isListening && (
               <div style={{ marginLeft:"auto" }}>
-                <WaveBars active={true} level={sess.level} count={5}/>
+                <WaveBars active={true} level={sess.wakeActive ? sess.level + 20 : sess.level} count={5}/>
               </div>
             )}
           </div>
@@ -937,7 +961,7 @@ function CustomerCareView() {
 
       <LiveTranscriptBar
         transcripts={ts} agentStatus={sess.agentStatus}
-        isListening={sess.isListening} level={sess.level}
+        isListening={sess.isListening} wakeActive={sess.wakeActive} level={sess.level}
         onToggle={() => sess.toggle("customercare")}
       />
     </div>

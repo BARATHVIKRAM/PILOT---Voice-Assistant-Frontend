@@ -8,12 +8,14 @@ export default function App() {
   const page = useAppStore((s) => s.page);
 
   React.useEffect(() => {
-    const token = localStorage.getItem("pilot_token");
-    const user  = localStorage.getItem("pilot_user");
+    const token   = localStorage.getItem("pilot_token");
+    const user    = localStorage.getItem("pilot_user");
+    const enrolled = localStorage.getItem("pilot_voice_enrolled") === "true";
     if (token && user) {
       try {
-        useAppStore.getState().setUser(JSON.parse(user), token);
-        // Stay on landing — don't auto-redirect
+        const store = useAppStore.getState();
+        store.setUser(JSON.parse(user), token);
+        store.setPage(enrolled ? "dashboard" : "enroll");
       } catch { /* ignore */ }
     }
   }, []);
