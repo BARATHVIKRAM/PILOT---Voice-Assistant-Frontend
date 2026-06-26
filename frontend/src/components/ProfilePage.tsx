@@ -266,16 +266,6 @@ export function SettingsPage() {
           </div>
         </div>
 
-        {/* About */}
-        <div style={{ background:C.surface, borderRadius:16, padding:"1.5rem",
-                      border:`1.5px solid ${C.border}` }}>
-          <h3 style={{ fontSize:"0.9rem", fontWeight:700, color:C.text1, marginBottom:"0.75rem" }}>About PILOT</h3>
-          <div style={{ fontSize:"0.82rem", color:C.text2, lineHeight:1.7 }}>
-            <div>Version <strong>1.0.0</strong> · Grid Dynamics Capstone 2026</div>
-            <div>Pipeline: Whisper distil-large-v3 · Qwen3:8B · Sortformer · WeSpeaker</div>
-            <div>TTS: Edge TTS (neural) · macOS Samantha (offline)</div>
-          </div>
-        </div>
       </div>
     </div>
   );

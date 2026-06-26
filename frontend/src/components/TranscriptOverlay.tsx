@@ -13,10 +13,18 @@ import { PPTCopilotView } from "./PPTView";
 import { ProfilePage, SettingsPage } from "./ProfilePage";
 
 const C = {
-  amber: "#F5A700", amberDark: "#7C5E00", amberBg: "#FFF8E7",
-  bg: "#F7F6F3", surface: "#FFFFFF", border: "#E5E2DA",
-  text1: "#1A1A1A", text2: "#555", text3: "#888",
-  green: "#22C55E", blue: "#3B82F6", red: "#EF4444",
+  amber:     "#F5A700",
+  amberDark: "var(--amber-dark)",
+  amberBg:   "var(--amber-bg)",
+  bg:        "var(--bg)",
+  surface:   "var(--white)",
+  border:    "var(--border)",
+  text1:     "var(--text-1)",
+  text2:     "var(--text-2)",
+  text3:     "var(--text-3)",
+  green:     "#22C55E",
+  blue:      "#3B82F6",
+  red:       "#EF4444",
 };
 
 /* ── Sidebar ── */
@@ -35,9 +43,10 @@ function Sidebar({ active }: { active: string }) {
         </div>
       </div>
       <nav style={{ flex:1, padding:"0 0.5rem" }}>
-        {[{id:"dashboard",icon:"⊞",label:"Main Dashboard"},
-          {id:"ppt",icon:"🖥",label:"PPT Copilot"},
-          {id:"care",icon:"🎧",label:"Customer Care"}].map(n=>(
+        {[{id:"dashboard",  icon:"⊞", label:"Main Dashboard"},
+          {id:"ppt",        icon:"🖥", label:"PPT Copilot"},
+          {id:"care",       icon:"🎧", label:"Customer Care"},
+          {id:"guidelines", icon:"📋", label:"Guidelines"}].map(n=>(
           <button key={n.id} onClick={()=>store.setPage(n.id as any)}
             style={{ width:"100%", display:"flex", alignItems:"center", gap:"0.6rem",
                      padding:"0.6rem 0.75rem", borderRadius:8, border:"none",
@@ -106,7 +115,7 @@ function LiveTranscriptBar({ transcripts, agentStatus, isListening, wakeActive, 
   const last = transcripts[transcripts.length-1];
   return (
     <div style={{ position:"absolute", bottom:0, left:0, right:0,
-                  background:"rgba(255,255,255,0.97)",
+                  background:C.surface,
                   borderTop:`1.5px solid ${C.border}`,
                   backdropFilter:"blur(8px)",
                   padding:"0.75rem 1.25rem",
@@ -114,7 +123,7 @@ function LiveTranscriptBar({ transcripts, agentStatus, isListening, wakeActive, 
                   boxShadow:"0 -4px 20px rgba(0,0,0,0.06)" }}>
       <button onClick={onToggle}
         style={{ width:44, height:44, borderRadius:"50%", flexShrink:0,
-                 background: wakeActive ? "#D1FAE5" : isListening ? C.amber : "#F0EDE8",
+                 background: wakeActive ? "#D1FAE5" : isListening ? C.amber : "var(--amber-bg)",
                  border: wakeActive ? `2px solid ${C.green}` : "none",
                  fontSize:"1.1rem", cursor:"pointer",
                  boxShadow: wakeActive ? `0 0 0 6px rgba(34,197,94,0.2)`
@@ -274,10 +283,6 @@ function useSession() {
             setAgentStatus("PILOT responded");
           } else if (conf < 0.4 && p.speaker !== "PILOT") {
             setAgentStatus(`⚠ Low confidence (${Math.round(conf*100)}%) — speak clearly`);
-            addT({
-              text: `⚠ Speaker confidence low (${Math.round(conf*100)}%) — voice not clearly identified`,
-              speaker:"PILOT", role:"system", confidence:1.0, timestamp:p.timestamp
-            });
           } else if (p.speaker && p.speaker !== "spk-unknown") {
             setAgentStatus(`${p.speaker}: ${p.text.substring(0,55)}…`);
           }
@@ -294,11 +299,18 @@ function useSession() {
         tool_end: (p:any) => {
           store.upsertToolCard({...p, status:p.result?.status||"ok"});
           const r = p.result;
-          let msg = `✓ ${p.tool} complete`;
-          if (r?.ticket_ref)   msg = `✓ Ticket created: ${r.ticket_ref}`;
-          if (r?.booking_ref)  msg = `✓ Flight booked: ${r.booking_ref}`;
-          if (r?.results?.length) msg = `✓ Found ${r.results.length} results`;
-          addT({text:msg, speaker:"PILOT", role:"PILOT", confidence:1, timestamp:Date.now()/1000});
+          if (p.tool === "flight_search" && r?.flights?.length) {
+            addT({
+              text: `Found ${r.flights.length} flights · ${r.origin} → ${r.destination}`,
+              speaker:"PILOT", role:"PILOT", confidence:1, timestamp:Date.now()/1000,
+              flights: r.flights, origin: r.origin, destination: r.destination, date: r.date,
+            });
+          } else {
+            let msg = `✓ ${p.tool} complete`;
+            if (r?.ticket_ref)  msg = `✓ Ticket created: ${r.ticket_ref}`;
+            if (r?.booking_ref) msg = `✓ Flight booked: ${r.booking_ref}`;
+            addT({text:msg, speaker:"PILOT", role:"PILOT", confidence:1, timestamp:Date.now()/1000});
+          }
         },
         job_queued: (p:any) => store.addJob({...p, status:"pending"}),
         confirm_prompt: (p:any) => store.setConfirm(p),
@@ -371,7 +383,7 @@ function SessionHistoryModal({ sessionId, onClose, token }:
     <div style={{ position:"fixed", inset:0, background:"rgba(0,0,0,0.45)",
                   display:"flex", alignItems:"center", justifyContent:"center", zIndex:300 }}
          onClick={onClose}>
-      <div style={{ background:"#fff", borderRadius:16, padding:"1.5rem",
+      <div style={{ background:C.surface, borderRadius:16, padding:"1.5rem",
                     width:560, maxHeight:"80vh", display:"flex", flexDirection:"column",
                     boxShadow:"0 12px 48px rgba(0,0,0,0.18)", overflow:"hidden" }}
            onClick={e => e.stopPropagation()}>
@@ -413,7 +425,7 @@ function SessionHistoryModal({ sessionId, onClose, token }:
                 {data.actions.map((a: any, i: number) => (
                   <div key={i} style={{ display:"flex", alignItems:"center", gap:"0.5rem",
                                         padding:"0.35rem 0.6rem", borderRadius:8,
-                                        background:"#F9F8F6", marginBottom:"0.25rem" }}>
+                                        background:"var(--bg2)", marginBottom:"0.25rem" }}>
                     <span style={{ fontSize:"0.7rem", fontWeight:600, color:C.amberDark,
                                    minWidth:110 }}>{a.tool}</span>
                     <span style={{ fontSize:"0.68rem", padding:"0.1rem 0.4rem", borderRadius:4,
@@ -546,11 +558,11 @@ function MainDashboard() {
           </div>
           <div style={{ display:"flex", alignItems:"center", gap:"0.65rem" }}>
             <div style={{ display:"flex", alignItems:"center", gap:"0.4rem",
-                          padding:"0.45rem 0.9rem", background:"#F0FFF4", borderRadius:10,
+                          padding:"0.45rem 0.9rem", background:"color-mix(in srgb, #22C55E 10%, var(--bg))", borderRadius:10,
                           border:`1.5px solid ${C.green}`, fontSize:"0.78rem",
                           fontWeight:700, color:C.green, cursor:"pointer",
                           userSelect:"none" as const }}>
-              🔐 ✓ Level 2 Access
+              🔐 ✓ Level {({"admin":4,"manager":3,"csr":2,"operator":2,"developer":2,"user":1,"guest":1} as Record<string,number>)[store.user?.role?.toLowerCase()||"user"] ?? 1} Access
             </div>
             <div style={{ display:"flex", alignItems:"center", gap:"0.5rem",
                           padding:"0.5rem 1rem", background:C.surface, borderRadius:10,
@@ -579,7 +591,7 @@ function MainDashboard() {
                                   marginBottom:"0.1rem" }}>
                       {t.speaker||"You"}
                     </div>
-                    <div style={{ background: t.speaker==="PILOT" ? C.amberBg : "#F9F8F6",
+                    <div style={{ background: t.speaker==="PILOT" ? C.amberBg : "var(--bg2)",
                                   borderRadius:8, padding:"0.4rem 0.6rem",
                                   fontSize:"0.8rem", lineHeight:1.5,
                                   color: t.speaker==="PILOT" ? C.amberDark : C.text1 }}>
@@ -602,11 +614,11 @@ function MainDashboard() {
                    onClick={()=>store.setPage(t.page as any)}
                    style={{ display:"flex", alignItems:"center", gap:"0.5rem",
                             padding:"0.55rem 0.7rem", borderRadius:10, marginBottom:"0.5rem",
-                            background:"#F9F8F6", border:`1.5px solid ${C.border}`,
+                            background:"var(--bg2)", border:`1.5px solid ${C.border}`,
                             cursor:"pointer", transition:"all 0.15s" }}
                    onMouseEnter={e=>(e.currentTarget.style.background=C.amberBg,
                                      e.currentTarget.style.borderColor=C.amber)}
-                   onMouseLeave={e=>(e.currentTarget.style.background="#F9F8F6",
+                   onMouseLeave={e=>(e.currentTarget.style.background="var(--bg2)",
                                      e.currentTarget.style.borderColor=C.border)}>
                 <span style={{ fontSize:"1rem" }}>{t.icon}</span>
                 <span style={{ flex:1, fontSize:"0.82rem", fontWeight:600 }}>{t.name}</span>
@@ -700,18 +712,25 @@ function CustomerCareView() {
 
   // Real-time flights from last flight_search tool result
   const flightCard = store.toolCards.slice().reverse().find(c => c.tool === "flight_search");
-  const flights: {airline:string;price:string;dep:string;arr:string;from:string;to:string;id:string}[] =
-    flightCard?.result && (flightCard.result as any).flights
-      ? (flightCard.result as any).flights.map((f:any, i:number) => ({
-          id: f.id || `FL${i}`,
-          airline: f.airline || `Flight ${f.id}`,
-          price: `$${f.price}`,
-          dep: f.departure || f.dep,
-          arr: f.arrival || f.arr,
-          from: f.origin || from,
-          to: f.destination || to,
-        }))
-      : [];
+  const flightResult = flightCard?.result as any;
+  const rawFlights: any[] = flightResult?.flights || [];
+  const flights = rawFlights.map((f: any, i: number) => ({
+    id:       f.id || f.flight || `FL${i}`,
+    airline:  f.airline || `Flight ${i+1}`,
+    price:    typeof f.price === "number" ? `₹${f.price.toLocaleString()}` : (f.price || "—"),
+    dep:      f.departure || f.dep || "—",
+    arr:      f.arrival   || f.arr || "—",
+    from:     f.origin      || from,
+    to:       f.destination || to,
+    book_url: f.book_url || "",
+  }));
+
+  // Auto-fill From/To from voice search result
+  useEffect(() => {
+    if (flightResult?.origin)      setFrom(flightResult.origin);
+    if (flightResult?.destination) setTo(flightResult.destination);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flightResult?.origin, flightResult?.destination]);
 
   // Real-time task queue from store.toolCards (care tools only)
   const careTools = ["crm_lookup","kb_search","ticket_create","ticket_update","ticket_close","flight_search","flight_book"];
@@ -751,7 +770,7 @@ function CustomerCareView() {
             <button onClick={()=>sess.toggle("customercare")}
               style={{ display:"flex", alignItems:"center", gap:"0.4rem",
                        padding:"0.35rem 0.8rem", borderRadius:20,
-                       background: sess.wakeActive ? "#EEF9EE" : sess.isListening ? C.amberBg : "#F0EDE8",
+                       background: sess.wakeActive ? "#EEF9EE" : sess.isListening ? C.amberBg : "var(--amber-bg)",
                        border:`1.5px solid ${sess.wakeActive ? C.green : sess.isListening ? C.amber : C.border}`,
                        fontSize:"0.75rem",
                        color: sess.wakeActive ? C.green : C.amberDark,
@@ -771,7 +790,7 @@ function CustomerCareView() {
 
       <div style={{ flex:1, display:"flex", overflow:"hidden" }}>
         {/* flight search panel */}
-        <div style={{ width:210, background:"#F9F8F6", borderRight:`1.5px solid ${C.border}`,
+        <div style={{ width:210, background:"var(--bg2)", borderRight:`1.5px solid ${C.border}`,
                       padding:"0.85rem", overflowY:"auto", flexShrink:0, display:"flex",
                       flexDirection:"column", gap:"0.35rem" }}>
           <div style={{ fontSize:"0.68rem", fontWeight:700, letterSpacing:"0.08em",
@@ -783,7 +802,7 @@ function CustomerCareView() {
             {icon:"📅", placeholder:"Date (e.g. 2026-07-01)", val:date, set:setDate},
           ].map(f=>(
             <div key={f.placeholder} style={{ display:"flex", alignItems:"center", gap:"0.35rem",
-                                              background:"#fff", borderRadius:8,
+                                              background:C.surface, borderRadius:8,
                                               border:`1.5px solid ${C.border}`, padding:"0.3rem 0.5rem" }}>
               <span style={{ fontSize:"0.85rem" }}>{f.icon}</span>
               <input value={f.val} onChange={e=>f.set(e.target.value)}
@@ -795,27 +814,47 @@ function CustomerCareView() {
           <div style={{ fontSize:"0.66rem", color:C.text3, marginTop:"0.1rem" }}>
             Say "search flights from {from||"…"} to {to||"…"}" or type above
           </div>
-          {/* Real-time results */}
+          {/* Live flight cards */}
           {flights.length > 0 && (
-            <div style={{ marginTop:"0.25rem" }}>
+            <div style={{ marginTop:"0.35rem" }}>
               <div style={{ fontSize:"0.66rem", fontWeight:700, color:C.text3,
-                            letterSpacing:"0.06em", marginBottom:"0.3rem" }}>RESULTS</div>
+                            letterSpacing:"0.06em", marginBottom:"0.4rem" }}>
+                {flightResult?.source === "web" ? "LIVE RESULTS" : "RESULTS"}
+              </div>
               {flights.map((f,i)=>(
-                <div key={i} style={{ padding:"0.5rem", borderRadius:8, marginBottom:"0.3rem",
-                                       border:`1.5px solid ${i===0?C.amber:C.border}`,
-                                       background:i===0?C.amberBg:"#fff", position:"relative" }}>
-                  {i===0&&(
-                    <div style={{ position:"absolute",top:-7,right:6,background:C.amber,
-                                   color:"#fff",fontSize:"0.55rem",fontWeight:700,
-                                   padding:"1px 5px",borderRadius:4 }}>Best</div>
+                <div key={i} style={{ borderRadius:8, marginBottom:"0.4rem",
+                                      border:`1.5px solid ${i===0?C.amber:C.border}`,
+                                      background:i===0?C.amberBg:C.surface,
+                                      overflow:"hidden", position:"relative" }}>
+                  {i===0 && (
+                    <div style={{ position:"absolute", top:0, right:0,
+                                  background:C.amber, color:"#fff",
+                                  fontSize:"0.52rem", fontWeight:700,
+                                  padding:"2px 6px", borderRadius:"0 8px 0 6px" }}>BEST</div>
                   )}
-                  <div style={{ display:"flex", justifyContent:"space-between", marginBottom:"0.1rem" }}>
-                    <span style={{ fontSize:"0.7rem", fontWeight:600 }}>{f.airline}</span>
-                    <span style={{ fontSize:"0.72rem", fontWeight:700, color:C.amberDark }}>{f.price}</span>
+                  <div style={{ padding:"0.45rem 0.55rem" }}>
+                    <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center" }}>
+                      <span style={{ fontSize:"0.72rem", fontWeight:700 }}>{f.airline}</span>
+                      <span style={{ fontSize:"0.74rem", fontWeight:800, color:C.amberDark }}>{f.price}</span>
+                    </div>
+                    <div style={{ fontSize:"0.62rem", color:C.text2, marginTop:"0.15rem" }}>
+                      {f.id} · {f.dep} → {f.arr}
+                    </div>
+                    <div style={{ fontSize:"0.6rem", color:C.text3 }}>
+                      {f.from} → {f.to}
+                    </div>
                   </div>
-                  <div style={{ fontSize:"0.65rem", color:C.text3 }}>
-                    {f.from} → {f.to} · {f.dep}–{f.arr}
-                  </div>
+                  {f.book_url && (
+                    <a href={f.book_url} target="_blank" rel="noopener noreferrer"
+                       style={{ display:"block", textAlign:"center",
+                                padding:"0.25rem", fontSize:"0.62rem",
+                                fontWeight:600, color: i===0 ? C.amberDark : C.text3,
+                                background: i===0 ? C.amberBg : C.bg,
+                                borderTop:`1px solid ${i===0?C.amber:C.border}`,
+                                textDecoration:"none" }}>
+                      Book →
+                    </a>
+                  )}
                 </div>
               ))}
             </div>
@@ -831,9 +870,9 @@ function CustomerCareView() {
         {/* chat */}
         <div style={{ flex:1, display:"flex", flexDirection:"column", overflow:"hidden" }}>
           <div style={{ display:"flex", alignItems:"center", gap:"0.65rem",
-                        padding:"0.65rem 1rem", background:"#fff",
+                        padding:"0.65rem 1rem", background:C.surface,
                         borderBottom:`1.5px solid ${C.border}`, flexShrink:0 }}>
-            <div style={{ width:32,height:32,borderRadius:"50%",background:"#E5E7EB",
+            <div style={{ width:32,height:32,borderRadius:"50%",background:"var(--border)",
                           display:"flex",alignItems:"center",justifyContent:"center",fontSize:"0.9rem" }}>🧑</div>
             <div>
               <div style={{ fontWeight:600, fontSize:"0.85rem" }}>Customer Care Agent</div>
@@ -845,7 +884,7 @@ function CustomerCareView() {
             </div>
             {sess.isListening && (
               <div style={{ marginLeft:"auto" }}>
-                <WaveBars active={true} level={sess.wakeActive ? sess.level + 20 : sess.level} count={5}/>
+                <WaveBars active={true} level={Math.min(1, sess.wakeActive ? sess.level + 0.2 : sess.level)} count={5}/>
               </div>
             )}
           </div>
@@ -859,6 +898,63 @@ function CustomerCareView() {
             )}
             {ts.map((t,i)=>{
               const isAgent = t.speaker==="PILOT" || t.role==="PILOT";
+
+              // ── Flight search result cards ──
+              if (t.flights?.length) {
+                return (
+                  <div key={i} style={{ marginBottom:"1rem", animation:"fadeIn 0.3s ease" }}>
+                    <div style={{ display:"flex", alignItems:"center", gap:"0.4rem", marginBottom:"0.6rem" }}>
+                      <div style={{ width:28,height:28,borderRadius:"50%",background:C.amber,
+                                    display:"flex",alignItems:"center",justifyContent:"center",fontSize:"0.75rem",flexShrink:0 }}>🤖</div>
+                      <span style={{ fontSize:"0.75rem", fontWeight:700, color:C.amberDark }}>
+                        ✈ {t.origin} → {t.destination} · {t.date || "Today"}
+                      </span>
+                    </div>
+                    <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"0.5rem", paddingLeft:"0.5rem" }}>
+                      {(t.flights as any[]).map((f:any, fi:number) => (
+                        <div key={fi} style={{ borderRadius:12, overflow:"hidden",
+                                               border:`1.5px solid ${fi===0?C.amber:C.border}`,
+                                               background:fi===0?C.amberBg:C.surface,
+                                               boxShadow:"0 2px 8px rgba(0,0,0,0.05)",
+                                               position:"relative" }}>
+                          {fi===0 && (
+                            <div style={{ position:"absolute", top:0, right:0,
+                                          background:C.amber, color:"#fff",
+                                          fontSize:"0.55rem", fontWeight:800,
+                                          padding:"3px 8px", borderRadius:"0 12px 0 8px" }}>BEST</div>
+                          )}
+                          <div style={{ padding:"0.7rem 0.75rem 0.5rem" }}>
+                            <div style={{ fontWeight:700, fontSize:"0.82rem", marginBottom:"0.15rem" }}>{f.airline}</div>
+                            <div style={{ fontSize:"0.68rem", color:C.text3, marginBottom:"0.35rem" }}>{f.flight}</div>
+                            <div style={{ display:"flex", alignItems:"center", gap:"0.3rem",
+                                          fontSize:"0.78rem", fontWeight:600, color:C.text1, marginBottom:"0.1rem" }}>
+                              <span>{f.departure || f.dep}</span>
+                              <span style={{ fontSize:"0.6rem", color:C.text3 }}>→</span>
+                              <span>{f.arrival || f.arr}</span>
+                            </div>
+                            <div style={{ fontSize:"0.62rem", color:C.text3 }}>{f.origin || f.from} → {f.destination || f.to}</div>
+                            <div style={{ fontSize:"0.9rem", fontWeight:800, color:C.amberDark, marginTop:"0.4rem" }}>{f.price}</div>
+                          </div>
+                          {f.book_url && (
+                            <a href={f.book_url} target="_blank" rel="noopener noreferrer"
+                               style={{ display:"flex", alignItems:"center", justifyContent:"center",
+                                        gap:"0.25rem", padding:"0.4rem",
+                                        background:fi===0?C.amberBg:C.bg,
+                                        borderTop:`1px solid ${fi===0?C.amber:C.border}`,
+                                        fontSize:"0.7rem", fontWeight:700,
+                                        color:fi===0?C.amberDark:C.text2,
+                                        textDecoration:"none" }}>
+                              Book Now →
+                            </a>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              }
+
+              // ── Regular chat bubble ──
               return (
                 <div key={i} style={{ display:"flex", justifyContent:isAgent?"flex-start":"flex-end",
                                        marginBottom:"0.7rem", animation:"fadeIn 0.3s ease" }}>
@@ -868,7 +964,7 @@ function CustomerCareView() {
                                   marginRight:"0.4rem",flexShrink:0,fontSize:"0.75rem" }}>🤖</div>
                   )}
                   <div style={{ maxWidth:"68%", padding:"0.65rem 0.85rem",
-                                background:isAgent?"#fff":C.blue,
+                                background:isAgent?C.surface:C.blue,
                                 color:isAgent?C.text1:"#fff",
                                 borderRadius:isAgent?"12px 12px 12px 3px":"12px 12px 3px 12px",
                                 fontSize:"0.85rem", lineHeight:1.55,
@@ -891,9 +987,9 @@ function CustomerCareView() {
 
           {/* text input */}
           <div style={{ display:"flex", gap:"0.6rem", padding:"0.65rem 0.85rem",
-                        background:"#fff", borderTop:`1.5px solid ${C.border}`, flexShrink:0,
+                        background:C.surface, borderTop:`1.5px solid ${C.border}`, flexShrink:0,
                         alignItems:"flex-end" }}>
-            <button style={{ width:28,height:28,borderRadius:7,background:"#F0EDE8",
+            <button style={{ width:28,height:28,borderRadius:7,background:"var(--amber-bg)",
                              border:`1.5px solid ${C.border}`,fontSize:"0.9rem",flexShrink:0 }}>+</button>
             <input value={input} onChange={e=>setInput(e.target.value)}
               onKeyDown={e=>{
@@ -904,7 +1000,7 @@ function CustomerCareView() {
               }}
               style={{ flex:1, padding:"0.55rem 0.8rem", borderRadius:10,
                        border:`1.5px solid ${C.border}`, fontSize:"0.85rem",
-                       background:"#F9F8F6", outline:"none" }}
+                       background:"var(--bg2)", outline:"none" }}
               placeholder="Type a message or command override..."/>
             <button style={{ padding:"0.55rem 1rem", borderRadius:10, background:C.amberDark,
                              border:"none", color:"#fff", fontWeight:600, fontSize:"0.85rem" }}>
@@ -914,7 +1010,7 @@ function CustomerCareView() {
         </div>
 
         {/* task queue */}
-        <div style={{ width:210, background:"#fff", borderLeft:`1.5px solid ${C.border}`,
+        <div style={{ width:210, background:C.surface, borderLeft:`1.5px solid ${C.border}`,
                       padding:"0.85rem", overflowY:"auto", flexShrink:0 }}>
           <div style={{ fontSize:"0.68rem", fontWeight:700, letterSpacing:"0.08em",
                         color:C.text3, marginBottom:"0.6rem" }}>TASK QUEUE</div>
@@ -926,7 +1022,7 @@ function CustomerCareView() {
                                      background:t.status==="running"?C.amberBg:"transparent",
                                      border:`1.5px solid ${t.status==="running"?C.amber:"transparent"}` }}>
                 <div style={{ width:16,height:16,borderRadius:"50%",flexShrink:0,
-                              background:t.status==="ok"?C.green:t.status==="running"?C.amber:"#F0EDE8",
+                              background:t.status==="ok"?C.green:t.status==="running"?C.amber:"var(--amber-bg)",
                               display:"flex",alignItems:"center",justifyContent:"center",
                               fontSize:"0.55rem",color:"#fff" }}>
                   {t.status==="ok"?"✓":t.status==="running"?"●":"○"}
@@ -975,7 +1071,7 @@ function ConfirmOverlay() {
   return (
     <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.35)",
                   display:"flex",alignItems:"center",justifyContent:"center",zIndex:200 }}>
-      <div style={{ background:"#fff",borderRadius:16,padding:"1.75rem",maxWidth:380,width:"90%",
+      <div style={{ background:C.surface,borderRadius:16,padding:"1.75rem",maxWidth:380,width:"90%",
                     boxShadow:"0 8px 40px rgba(0,0,0,0.12)" }}>
         <div style={{ fontSize:"1rem",fontWeight:700,marginBottom:"0.4rem" }}>⚠ Confirm Action</div>
         <p style={{ color:C.text2, fontSize:"0.88rem", marginBottom:"1.25rem" }}>
@@ -984,7 +1080,7 @@ function ConfirmOverlay() {
         <div style={{ display:"flex",gap:"0.75rem",justifyContent:"flex-end" }}>
           <button onClick={()=>store.setConfirm(null)}
             style={{ padding:"0.55rem 1.1rem",borderRadius:8,border:`1.5px solid ${C.border}`,
-                     background:"#fff",cursor:"pointer",fontSize:"0.85rem" }}>Cancel</button>
+                     background:C.surface,cursor:"pointer",fontSize:"0.85rem",color:C.text1 }}>Cancel</button>
           <button onClick={()=>store.setConfirm(null)}
             style={{ padding:"0.55rem 1.1rem",borderRadius:8,border:"none",
                      background:C.amberDark,color:"#fff",fontWeight:600,
@@ -1000,13 +1096,153 @@ export function Dashboard() {
   const page = useAppStore(s=>s.page) as string;
   return (
     <div style={{ display:"flex", height:"100vh", overflow:"hidden", background:C.bg }}>
-      <Sidebar active={page==="ppt"?"ppt":page==="care"?"care":"dashboard"}/>
-      {page==="ppt"      ? <PPTPageView/> :
-       page==="care"     ? <CustomerCareView/> :
-       page==="profile"  ? <ProfilePage/> :
-       page==="settings" ? <SettingsPage/> :
+      <Sidebar active={page==="ppt"?"ppt":page==="care"?"care":page==="guidelines"?"guidelines":"dashboard"}/>
+      {page==="ppt"        ? <PPTPageView/> :
+       page==="care"       ? <CustomerCareView/> :
+       page==="guidelines" ? <GuidelinePageView/> :
+       page==="profile"    ? <ProfilePage/> :
+       page==="settings"   ? <SettingsPage/> :
        <MainDashboard/>}
       <ConfirmOverlay/>
+    </div>
+  );
+}
+
+
+/* ── Guidelines ── */
+function GuidelinePageView() {
+  const sections = [
+    {
+      icon: "🖥",
+      title: "PPT COPILOT SYSTEM",
+      color: C.amberDark,
+      accentBg: C.amberBg,
+      desc: "Controls, navigates, and analyzes presentations in real time — hands-free voice control over your deck.",
+      commands: [
+        { spoken: "go to slide 5",            action: "Jumps the viewer directly to slide 5 (0-indexed internally)." },
+        { spoken: "next slide / prev slide",   action: "Steps forward or backward through the presentation deck." },
+        { spoken: "summarize this slide",      action: "Verbally summarizes bullet points and shapes on the current slide." },
+        { spoken: "delete slide 10",           action: "Navigates to slide 10 and triggers the confirmation popup (admin only)." },
+      ],
+      details: "The PPT Copilot renders PPTX decks to high-fidelity PNG frames on-the-fly via an SSE stream renderer. Slide navigation uses a fast-path regex that bypasses the LLM for deterministic zero-latency jumps. Destructive commands (delete/remove) bypass the fast path and are RBAC-gated — only admin role (Level 4) may confirm deletion.",
+    },
+    {
+      icon: "🎧",
+      title: "CUSTOMER CARE & FLIGHT CENTER",
+      color: "#2563EB",
+      accentBg: "color-mix(in srgb, #2563EB 8%, var(--bg))",
+      desc: "Natural-language flight search and customer care ticketing — results appear as inline cards in the conversation.",
+      commands: [
+        { spoken: "search flights from Mumbai to Delhi on 2026-07-01", action: "Backend lookup → inline card with airlines, fares, departure times, and a Google Flights booking link." },
+        { spoken: "search flights from New York to London",            action: "Origin/destination extracted automatically; date defaults to today if omitted." },
+        { spoken: "create ticket / open ticket",                       action: "Opens a new support ticket and logs the synopsis from your spoken description." },
+        { spoken: "look up customer / CRM",                            action: "Pulls the customer record from CRM by name or context in the conversation." },
+      ],
+      details: "Flight search results are rendered as interactive inline cards — not raw text — so schedules stay readable without cluttering the transcript. Parameters (origin, destination, date) are extracted via regex from natural speech; 'tomorrow' and 'today' resolve automatically. Ticket and CRM tools follow the same queue/interrupt concurrency model as all other PILOT tools.",
+    },
+  ];
+
+  return (
+    <div style={{ flex:1, display:"flex", flexDirection:"column", background:C.bg, overflow:"hidden" }}>
+      {/* Header */}
+      <div style={{ padding:"1.5rem 2.5rem", background:C.surface,
+                    borderBottom:`1.5px solid ${C.border}`, flexShrink:0 }}>
+        <div style={{ display:"flex", alignItems:"center", gap:"0.6rem", marginBottom:"0.25rem" }}>
+          <span style={{ fontSize:"1.25rem" }}>📋</span>
+          <h1 style={{ fontWeight:800, fontSize:"1.4rem", letterSpacing:"-0.02em", color:C.text1, margin:0 }}>
+            System Guidelines & Operator Manual
+          </h1>
+        </div>
+        <p style={{ fontSize:"0.85rem", color:C.text3, margin:0 }}>
+          Operational reference for PILOT's active Voice AI pipeline modules.
+        </p>
+      </div>
+
+      {/* Scrollable body */}
+      <div style={{ flex:1, overflowY:"auto", padding:"2rem 2.5rem 5rem",
+                    display:"flex", flexDirection:"column", gap:"2rem" }}>
+
+        {/* System overview card */}
+        <div style={{ background:C.surface, borderRadius:14, padding:"1.5rem",
+                      border:`1.5px solid ${C.border}` }}>
+          <h2 style={{ fontSize:"1rem", fontWeight:700, marginBottom:"0.5rem", color:C.text1 }}>
+            System Overview
+          </h2>
+          <p style={{ fontSize:"0.87rem", color:C.text2, lineHeight:1.65, margin:0 }}>
+            PILOT is a fully local-first Voice AI Operating System that orchestrates complex task
+            workflows through raw voice input. It combines continuous audio streaming,{" "}
+            <strong style={{ color:C.text1 }}>unsupervised diarization</strong>,{" "}
+            <strong style={{ color:C.text1 }}>biometric RBAC</strong>, and{" "}
+            <strong style={{ color:C.text1 }}>real-time tool calling</strong> to act as a seamless
+            extension of your desktop environment.
+          </p>
+        </div>
+
+        {/* Feature sections */}
+        {sections.map((sec, idx) => (
+          <div key={idx} style={{ background:C.surface, borderRadius:16,
+                                  border:`1.5px solid ${C.border}`, overflow:"hidden" }}>
+            {/* Section header */}
+            <div style={{ background:sec.accentBg, padding:"1.25rem 1.5rem",
+                          borderBottom:`1.5px solid ${C.border}`,
+                          display:"flex", alignItems:"flex-start", gap:"0.75rem" }}>
+              <span style={{ fontSize:"1.4rem", lineHeight:1 }}>{sec.icon}</span>
+              <div>
+                <div style={{ fontSize:"0.82rem", fontWeight:800, color:sec.color,
+                              letterSpacing:"0.06em", marginBottom:"0.2rem" }}>
+                  {sec.title}
+                </div>
+                <p style={{ fontSize:"0.82rem", color:C.text1, margin:0, fontWeight:500, lineHeight:1.5 }}>
+                  {sec.desc}
+                </p>
+              </div>
+            </div>
+
+            {/* Body: mechanics then triggers stacked */}
+            <div style={{ padding:"1.5rem 1.75rem", display:"flex", flexDirection:"column", gap:"1.5rem" }}>
+              {/* Pipeline mechanics — full width */}
+              <div>
+                <h3 style={{ fontSize:"0.72rem", fontWeight:700, textTransform:"uppercase",
+                             color:C.text3, marginBottom:"0.6rem", letterSpacing:"0.07em" }}>
+                  Pipeline Mechanics
+                </h3>
+                <p style={{ fontSize:"0.84rem", color:C.text2, lineHeight:1.7, margin:0 }}>
+                  {sec.details}
+                </p>
+              </div>
+
+              {/* Divider */}
+              <div style={{ borderTop:`1px dashed ${C.border}` }}/>
+
+              {/* Voice triggers — 2-column card grid */}
+              <div>
+                <h3 style={{ fontSize:"0.72rem", fontWeight:700, textTransform:"uppercase",
+                             color:C.text3, marginBottom:"0.75rem", letterSpacing:"0.07em" }}>
+                  Voice Triggers
+                </h3>
+                <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"0.85rem" }}>
+                  {sec.commands.map((cmd, cIdx) => (
+                    <div key={cIdx} style={{ background:C.bg, padding:"0.9rem 1.1rem",
+                                            borderRadius:10, border:`1px solid ${C.border}` }}>
+                      <div style={{ display:"flex", alignItems:"center", gap:"0.4rem", marginBottom:"0.35rem" }}>
+                        <span style={{ fontSize:"0.82rem" }}>🗣</span>
+                        <span style={{ fontSize:"0.78rem", fontWeight:700, color:C.text1,
+                                      fontFamily:"monospace" }}>
+                          "{cmd.spoken}"
+                        </span>
+                      </div>
+                      <p style={{ fontSize:"0.74rem", color:C.text2, lineHeight:1.55, margin:0 }}>
+                        {cmd.action}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        ))}
+
+      </div>
     </div>
   );
 }

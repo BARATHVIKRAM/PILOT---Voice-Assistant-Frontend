@@ -50,14 +50,27 @@ export function PPTCopilotView({ sessionId, isListening, agentStatus, onToggleMi
     else if (current >= thumbStart + THUMB_COUNT) setThumbStart(current - THUMB_COUNT + 1);
   }, [current]);
 
+  // Keyboard navigation — left/right arrows
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key === "ArrowRight" || e.key === "ArrowDown")
+        setCurrent(c => Math.min(c + 1, Math.max(slides.length - 1, 0)));
+      else if (e.key === "ArrowLeft" || e.key === "ArrowUp")
+        setCurrent(c => Math.max(c - 1, 0));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [slides.length]);
+
   // Listen for ppt_command events (navigation + voice-triggered delete)
   useEffect(() => {
     const handler = (e: CustomEvent) => {
       const { action, index } = e.detail;
       if (action === "goto" && index !== undefined) {
-        setCurrent(Math.max(0, Math.min(index, Math.max(slides.length-1, 49))));
+        setCurrent(Math.max(0, Math.min(index, Math.max(slides.length-1, 0))));
         setAgentLog(l => [...l.slice(-9), `Navigated to slide ${index+1}`]);
-      } else if (action === "next")   setCurrent(c => Math.min(c+1, Math.max(slides.length-1,49)));
+      } else if (action === "next")   setCurrent(c => Math.min(c+1, Math.max(slides.length-1, 0)));
       else if (action === "prev")     setCurrent(c => Math.max(c-1, 0));
       else if (action === "first")    setCurrent(0);
       else if (action === "last")     setCurrent(Math.max(slides.length-1, 0));
@@ -169,7 +182,7 @@ export function PPTCopilotView({ sessionId, isListening, agentStatus, onToggleMi
 
         {/* listening badge */}
         <div style={{ display:"flex", alignItems:"center", gap:"0.5rem",
-                      padding:"0.35rem 0.85rem", background:"#F9F8F6",
+                      padding:"0.35rem 0.85rem", background:C.surface,
                       borderRadius:20, border:`1.5px solid ${C.border}`,
                       fontSize:"0.78rem", fontWeight:700, color:C.text1 }}>
           <div style={{ display:"flex", alignItems:"flex-end", gap:"2px" }}>
@@ -380,7 +393,7 @@ export function PPTCopilotView({ sessionId, isListening, agentStatus, onToggleMi
             )}
             <button onClick={onToggleMic}
               style={{ width:40, height:40, borderRadius:"50%",
-                       background:isListening?C.amber:"#F0EDE8", border:"none",
+                       background:isListening?C.amber:C.amberBg, border:"none",
                        fontSize:"1rem", cursor:"pointer",
                        boxShadow:isListening?`0 0 0 6px rgba(245,167,0,0.2)`:"none",
                        transition:"all 0.25s" }}>
@@ -402,7 +415,7 @@ export function PPTCopilotView({ sessionId, isListening, agentStatus, onToggleMi
             </div>
             <div style={{ display:"flex", alignItems:"center", gap:"0.4rem",
                           padding:"0.5rem 0.7rem", borderRadius:8,
-                          background: isListening ? C.amberBg : "#F9F8F6",
+                          background: isListening ? C.amberBg : C.surface,
                           border:`1.5px solid ${isListening ? C.amber : C.border}` }}>
               <div style={{ width:7, height:7, borderRadius:"50%", flexShrink:0,
                             background: isListening ? C.amber : C.border,
@@ -474,7 +487,7 @@ export function PPTCopilotView({ sessionId, isListening, agentStatus, onToggleMi
       {deleteModal !== "hidden" && (
         <div style={{ position:"absolute", inset:0, background:"rgba(0,0,0,0.45)",
                       display:"flex", alignItems:"center", justifyContent:"center", zIndex:50 }}>
-          <div style={{ background:"#fff", borderRadius:16, padding:"1.75rem",
+          <div style={{ background:C.surface, borderRadius:16, padding:"1.75rem",
                         maxWidth:360, width:"90%", boxShadow:"0 8px 40px rgba(0,0,0,0.18)" }}>
             {deleteModal === "denied" ? (
               <>
@@ -482,7 +495,7 @@ export function PPTCopilotView({ sessionId, isListening, agentStatus, onToggleMi
                 <div style={{ fontWeight:700, fontSize:"1rem", color:"#EF4444", marginBottom:"0.4rem" }}>
                   Access Denied
                 </div>
-                <p style={{ fontSize:"0.85rem", color:"#555", marginBottom:"1.25rem", lineHeight:1.6 }}>
+                <p style={{ fontSize:"0.85rem", color:C.text2, marginBottom:"1.25rem", lineHeight:1.6 }}>
                   Deleting slides requires <strong>Level 3 Admin access</strong>. Your current access level does not permit this action.
                 </p>
                 <button onClick={() => setDeleteModal("hidden")}
@@ -498,14 +511,14 @@ export function PPTCopilotView({ sessionId, isListening, agentStatus, onToggleMi
                 <div style={{ fontWeight:700, fontSize:"1rem", marginBottom:"0.4rem" }}>
                   Delete Slide {current + 1}?
                 </div>
-                <p style={{ fontSize:"0.85rem", color:"#555", marginBottom:"1.25rem", lineHeight:1.6 }}>
+                <p style={{ fontSize:"0.85rem", color:C.text2, marginBottom:"1.25rem", lineHeight:1.6 }}>
                   You are about to delete <strong>"{slideTitle}"</strong>. This action cannot be undone.
                 </p>
                 <div style={{ display:"flex", gap:"0.75rem" }}>
                   <button onClick={() => setDeleteModal("hidden")}
                     style={{ flex:1, padding:"0.6rem", borderRadius:8,
-                             border:"1.5px solid #E5E2DA", background:"#fff",
-                             cursor:"pointer", fontSize:"0.88rem" }}>
+                             border:`1.5px solid ${C.border}`, background:C.surface,
+                             color:C.text1, cursor:"pointer", fontSize:"0.88rem" }}>
                     No, Keep It
                   </button>
                   <button onClick={confirmDeleteSlide}
